@@ -10,6 +10,7 @@
 
 import asyncio
 import json as jsonlib
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import TracebackType
@@ -21,7 +22,32 @@ import msgspec
 from hexagenpy.transports.http.asgi import ASGIApp
 from hexagenpy.transports.http.responses import Message
 
-__all__ = ["HttpTestClient", "TestResponse"]
+__all__ = ["FileSpec", "HttpTestClient", "TestResponse", "encode_multipart"]
+
+FileSpec = tuple[str, bytes] | tuple[str, bytes, str]
+"""``(filename, content)`` or ``(filename, content, content_type)``."""
+
+
+def encode_multipart(
+    data: Mapping[str, str | list[str]], files: Mapping[str, FileSpec | list[FileSpec]]
+) -> tuple[bytes, str]:
+    """Encode fields and files as ``multipart/form-data``; returns (body, content type)."""
+    boundary = uuid.uuid4().hex
+    crlf = b"\r\n"
+    out: list[bytes] = []
+    for name, values in data.items():
+        for value in [values] if isinstance(values, str) else values:
+            out.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"'.encode())
+            out.append(crlf + crlf + value.encode() + crlf)
+    for name, specs in files.items():
+        for spec in specs if isinstance(specs, list) else [specs]:
+            filename, content = spec[0], spec[1]
+            media = spec[2] if len(spec) == 3 else "application/octet-stream"
+            disposition = f'form-data; name="{name}"; filename="{filename}"'
+            head = f"--{boundary}\r\nContent-Disposition: {disposition}\r\nContent-Type: {media}"
+            out.append(head.encode() + crlf + crlf + content + crlf)
+    out.append(f"--{boundary}--".encode() + crlf)
+    return b"".join(out), f"multipart/form-data; boundary={boundary}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +57,11 @@ class TestResponse:
     status: int
     headers: Mapping[str, str]
     content: bytes
+    raw_headers: tuple[tuple[str, str], ...] = ()
+
+    def header_list(self, name: str) -> list[str]:
+        """Every value of a repeatable header (e.g. ``set-cookie``)."""
+        return [value for key, value in self.raw_headers if key == name.lower()]
 
     @property
     def text(self) -> str:
@@ -85,6 +116,8 @@ class HttpTestClient:
         *,
         json: Any = None,
         content: bytes | None = None,
+        data: Mapping[str, str | list[str]] | None = None,
+        files: Mapping[str, FileSpec | list[FileSpec]] | None = None,
         query: Mapping[str, str | list[str]] | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> TestResponse:
@@ -93,6 +126,12 @@ class HttpTestClient:
         if json is not None:
             body = msgspec.json.encode(json)
             all_headers.setdefault("content-type", "application/json")
+        elif files is not None:
+            body, content_type = encode_multipart(data or {}, files)
+            all_headers.setdefault("content-type", content_type)
+        elif data is not None:
+            body = urlencode(data, doseq=True).encode()
+            all_headers.setdefault("content-type", "application/x-www-form-urlencoded")
         if body:
             all_headers["content-length"] = str(len(body))
         path, _, raw_query = path.partition("?")
@@ -137,6 +176,7 @@ async def _call(app: ASGIApp, scope: dict[str, Any], body: bytes) -> TestRespons
     received = False
     status = 0
     headers: dict[str, str] = {}
+    raw: list[tuple[str, str]] = []
     chunks: list[bytes] = []
 
     async def receive() -> Message:
@@ -154,8 +194,9 @@ async def _call(app: ASGIApp, scope: dict[str, Any], body: bytes) -> TestRespons
                 name = key.decode("latin-1").lower()
                 text = value.decode("latin-1")
                 headers[name] = f"{headers[name]}, {text}" if name in headers else text
+                raw.append((name, text))
         elif message["type"] == "http.response.body":
             chunks.append(message.get("body", b""))
 
     await app(scope, receive, send)
-    return TestResponse(status, headers, b"".join(chunks))
+    return TestResponse(status, headers, b"".join(chunks), tuple(raw))

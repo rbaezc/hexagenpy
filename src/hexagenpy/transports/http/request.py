@@ -4,12 +4,13 @@ Everything is parsed lazily from the ASGI scope, so requests that never read hea
 cookies or the body pay nothing for them.
 """
 
-from collections.abc import Awaitable, Callable, Mapping, MutableMapping
+from collections.abc import Awaitable, Callable, Mapping, MutableMapping, Sequence
 from http.cookies import SimpleCookie
 from typing import Any
 from urllib.parse import parse_qsl
 
 from hexagenpy.core.context import RequestContext
+from hexagenpy.transports.http.response_meta import ResponseMeta
 
 __all__ = ["HttpError", "HttpRequest"]
 
@@ -20,15 +21,32 @@ Receive = Callable[[], Awaitable[Message]]
 class HttpError(Exception):
     """An HTTP-level failure (malformed request, body too large, unsupported media type)."""
 
-    def __init__(self, status: int, detail: str, *, code: str = "http_error") -> None:
+    def __init__(
+        self,
+        status: int,
+        detail: str,
+        *,
+        code: str = "http_error",
+        headers: Sequence[tuple[bytes, bytes]] = (),
+    ) -> None:
         super().__init__(detail)
         self.status = status
         self.detail = detail
         self.code = code
+        self.headers = headers
 
 
 class HttpRequest(RequestContext):
-    __slots__ = ("_body", "_cookies", "_max_body", "_query", "_receive", "path_params", "scope")
+    __slots__ = (
+        "_body",
+        "_cookies",
+        "_max_body",
+        "_query",
+        "_receive",
+        "_response",
+        "path_params",
+        "scope",
+    )
 
     def __init__(
         self,
@@ -46,6 +64,18 @@ class HttpRequest(RequestContext):
         self._body: bytes | None = None
         self._query: dict[str, list[str]] | None = None
         self._cookies: dict[str, str] | None = None
+        self._response: ResponseMeta | None = None
+
+    @property
+    def response(self) -> ResponseMeta:
+        """Headers, cookies and status override for the (successful) response."""
+        if self._response is None:
+            self._response = ResponseMeta()
+        return self._response
+
+    def pending_response(self) -> ResponseMeta | None:
+        """The response options if a handler touched them (no allocation otherwise)."""
+        return self._response
 
     # ------------------------------------------------------------------ request line
 

@@ -14,6 +14,7 @@ import msgspec
 from hexagenpy.contracts import ir
 from hexagenpy.contracts.endpoint import HttpBinding
 from hexagenpy.errors import ContractError
+from hexagenpy.transports.http.forms import FormDecoder
 from hexagenpy.transports.http.params import ParamMarker, ParamSource, marker_of
 from hexagenpy.transports.http.request import HttpError, HttpRequest
 
@@ -97,7 +98,7 @@ class OperationBinder:
                 is_list=_is_list(param.type),
                 description=marker.description if marker else None,
             )
-            if source is ParamSource.BODY:
+            if source in (ParamSource.BODY, ParamSource.FORM):
                 if self.body is not None:
                     raise ContractError(f"{where}: only one body parameter is allowed")
                 if http.method in _BODYLESS:
@@ -108,9 +109,15 @@ class OperationBinder:
                     raise ContractError(f"{where}: no {{{binding.wire_name}}} in the path")
                 self.params.append(binding)
         self._params_type: type[Any] = self._build_params_type(op.name)
-        self._body_decoder = (
-            msgspec.json.Decoder(self.body.param.py_type) if self.body is not None else None
-        )
+        self._body_decoder: msgspec.json.Decoder[Any] | None = None
+        self.form: FormDecoder | None = None
+        if self.body is not None and self.body.source is ParamSource.FORM:
+            try:
+                self.form = FormDecoder(self.body.param.py_type)
+            except TypeError as exc:
+                raise ContractError(f"{where}: {exc}") from None
+        elif self.body is not None:
+            self._body_decoder = msgspec.json.Decoder(self.body.param.py_type)
 
     def _build_params_type(self, name: str) -> type:
         fields: list[tuple[str, Any] | tuple[str, Any, Any]] = [
@@ -165,6 +172,11 @@ class OperationBinder:
         return FieldError("request", field_path, text)  # pragma: no cover - defensive
 
     async def _decode_body(self, request: HttpRequest, b: ParamBinding) -> Any:
+        if self.form is not None:
+            try:
+                return await self.form.decode(request)
+            except msgspec.ValidationError as exc:
+                raise _body_error(exc) from None
         data = await request.body()
         if not data:
             if b.param.required:
@@ -185,12 +197,14 @@ class OperationBinder:
         try:
             return self._body_decoder.decode(data)
         except msgspec.ValidationError as exc:
-            match = _MSGSPEC_PATH.search(str(exc))
-            text = _MSGSPEC_PATH.sub("", str(exc))
-            raise RequestValidationError(
-                [FieldError("body", match[1] if match else "", text)]
-            ) from None
+            raise _body_error(exc) from None
         except msgspec.DecodeError as exc:
             raise RequestValidationError(
                 [FieldError("body", "", f"malformed JSON: {exc}")]
             ) from None
+
+
+def _body_error(exc: msgspec.ValidationError) -> RequestValidationError:
+    match = _MSGSPEC_PATH.search(str(exc))
+    text = _MSGSPEC_PATH.sub("", str(exc))
+    return RequestValidationError([FieldError("body", match[1] if match else "", text)])

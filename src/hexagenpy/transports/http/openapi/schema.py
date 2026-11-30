@@ -6,6 +6,7 @@ from typing import Any
 import msgspec
 
 from hexagenpy.contracts import ir
+from hexagenpy.contracts.files import UPLOAD_FILE_NAME
 from hexagenpy.contracts.registry import ContractRegistry
 
 __all__ = ["SchemaBuilder"]
@@ -80,6 +81,8 @@ class SchemaBuilder:
                 return schema
             case ir.Nullable(inner=inner):
                 return {"anyOf": [self.schema(inner), {"type": "null"}]}
+            case ir.Ref(name=name) if name == UPLOAD_FILE_NAME:
+                return {"type": "string", "format": "binary"}
             case ir.Ref(name=name):
                 self._component(name)
                 return {"$ref": f"#/components/schemas/{name}"}

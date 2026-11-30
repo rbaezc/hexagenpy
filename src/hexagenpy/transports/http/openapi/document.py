@@ -1,6 +1,6 @@
 """Builds the OpenAPI 3.1 document of an HTTP app from its compiled endpoints."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
@@ -10,6 +10,7 @@ from hexagenpy.transports.http.params import ParamSource
 
 if TYPE_CHECKING:
     from hexagenpy.transports.http.endpoint import HttpEndpoint
+    from hexagenpy.transports.http.security import SecurityScheme
 
 __all__ = ["PROBLEM_SCHEMA", "build_openapi"]
 
@@ -78,9 +79,12 @@ def _operation(endpoint: "HttpEndpoint", schemas: SchemaBuilder) -> dict[str, An
 
     body = endpoint.binder.body
     if body is not None:
+        form = endpoint.binder.form
+        media_types = form.media_types if form is not None else ("application/json",)
+        body_schema = schemas.schema(body.param.type)
         request_body: dict[str, Any] = {
             "required": body.param.required,
-            "content": {"application/json": {"schema": schemas.schema(body.param.type)}},
+            "content": {media: {"schema": body_schema} for media in media_types},
         }
         if body.description:
             request_body["description"] = body.description
@@ -92,6 +96,9 @@ def _operation(endpoint: "HttpEndpoint", schemas: SchemaBuilder) -> dict[str, An
         media = "application/x-ndjson" if endpoint.is_stream else "application/json"
         success["content"] = {media: {"schema": schemas.schema(op.returns)}}
     responses: dict[str, Any] = {status: success}
+    if endpoint.schemes is not None:
+        spec["security"] = [{scheme.name: []} for scheme in endpoint.schemes]
+        responses["401"] = _problem_response("Unauthenticated")
     if parameters or body is not None:
         responses["422"] = _problem_response("Validation error")
     responses["default"] = _problem_response("Error")
@@ -104,6 +111,8 @@ def build_openapi(
     endpoints: Sequence["HttpEndpoint"],
     title: str,
     description: str | None = None,
+    *,
+    security: Mapping[str, "SecurityScheme"] | None = None,
 ) -> dict[str, Any]:
     schemas = SchemaBuilder(app.contracts)
     paths: dict[str, dict[str, Any]] = {}
@@ -115,12 +124,18 @@ def build_openapi(
     info: dict[str, Any] = {"title": title, "version": app.version}
     if description:
         info["description"] = description
+    components: dict[str, Any] = {
+        "schemas": {**dict(sorted(schemas.components.items())), "Problem": PROBLEM_SCHEMA}
+    }
+    used = {s.name for e in endpoints for s in e.schemes or ()}
+    if security and used:
+        components["securitySchemes"] = {
+            name: scheme.openapi() for name, scheme in sorted(security.items()) if name in used
+        }
     return {
         "openapi": "3.1.0",
         "info": info,
         "tags": [{"name": tag} for tag in tags],
         "paths": paths,
-        "components": {
-            "schemas": {**dict(sorted(schemas.components.items())), "Problem": PROBLEM_SCHEMA}
-        },
+        "components": components,
     }

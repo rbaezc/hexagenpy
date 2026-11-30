@@ -76,6 +76,7 @@ def _build(
         description=spec.description or inspect.getdoc(fn),
         tags=spec.tags or meta.tags or (slice_name,),
         deprecated=spec.deprecated,
+        security=spec.security,
         bindings=bindings,
     )
 

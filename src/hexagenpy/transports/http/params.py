@@ -19,7 +19,17 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, Any, get_args, get_origin
 
-__all__ = ["Body", "Cookie", "Header", "ParamMarker", "ParamSource", "Path", "Query", "marker_of"]
+__all__ = [
+    "Body",
+    "Cookie",
+    "Form",
+    "Header",
+    "ParamMarker",
+    "ParamSource",
+    "Path",
+    "Query",
+    "marker_of",
+]
 
 
 class ParamSource(StrEnum):
@@ -28,6 +38,7 @@ class ParamSource(StrEnum):
     HEADER = "header"
     COOKIE = "cookie"
     BODY = "body"
+    FORM = "form"
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +67,15 @@ def Cookie(alias: str | None = None, *, description: str | None = None) -> Param
 
 def Body(*, description: str | None = None) -> ParamMarker:  # noqa: N802
     return ParamMarker(ParamSource.BODY, None, description)
+
+
+def Form(*, description: str | None = None) -> ParamMarker:  # noqa: N802
+    """Body sent as ``multipart/form-data`` or ``application/x-www-form-urlencoded``.
+
+    The parameter must be a Model; its fields are the form fields, and fields typed
+    ``UploadFile`` (or ``list[UploadFile]``) receive the uploaded files.
+    """
+    return ParamMarker(ParamSource.FORM, None, description)
 
 
 def marker_of(annotation: Any) -> ParamMarker | None:

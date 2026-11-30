@@ -13,12 +13,13 @@ from typing import Any
 
 from hexagenpy.core.app import App
 from hexagenpy.core.error_mapping import ErrorInfo
-from hexagenpy.errors import ErrorKind
+from hexagenpy.errors import ConfigurationError, ErrorKind
 from hexagenpy.transports.http.endpoint import HttpEndpoint, RawRoute, run_endpoint
 from hexagenpy.transports.http.openapi import build_openapi, docs_html
 from hexagenpy.transports.http.request import HttpRequest, Receive
 from hexagenpy.transports.http.responses import Send, encode, send_bytes, send_problem
 from hexagenpy.transports.http.router import Router
+from hexagenpy.transports.http.security import SecurityScheme
 
 __all__ = ["ASGIApp", "HttpApp", "Middleware"]
 
@@ -34,6 +35,7 @@ class HttpApp:
         app: App,
         *,
         middleware: Sequence[Middleware] = (),
+        security: Sequence[SecurityScheme] = (),
         openapi_url: str | None = "/openapi.json",
         docs_url: str | None = "/docs",
         max_body_size: int = 1 << 20,
@@ -45,9 +47,14 @@ class HttpApp:
         self.title = title or app.name
         self.description = description
         self.router: Router[Target] = Router()
+        self.security: dict[str, SecurityScheme] = {}
+        for scheme in security:
+            if scheme.name in self.security:
+                raise ConfigurationError(f"duplicate security scheme name {scheme.name!r}")
+            self.security[scheme.name] = scheme
         self.endpoints: list[HttpEndpoint] = []
         for op in app.contracts.for_transport("http"):
-            endpoint = HttpEndpoint.build(app, op)
+            endpoint = HttpEndpoint.build(app, op, self.security)
             self.endpoints.append(endpoint)
             self.router.add(endpoint.binding.method, endpoint.binding.path, endpoint)
         self._openapi: dict[str, Any] | None = None
@@ -70,7 +77,9 @@ class HttpApp:
     def openapi(self) -> dict[str, Any]:
         """The OpenAPI 3.1 document (built once, from the Contract IR)."""
         if self._openapi is None:
-            self._openapi = build_openapi(self.app, self.endpoints, self.title, self.description)
+            self._openapi = build_openapi(
+                self.app, self.endpoints, self.title, self.description, security=self.security
+            )
         return self._openapi
 
     # ------------------------------------------------------------------ dispatch

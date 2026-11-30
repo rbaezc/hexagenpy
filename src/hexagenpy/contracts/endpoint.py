@@ -68,6 +68,8 @@ class EndpointSpec:
     description: str | None = None
     tags: tuple[str, ...] = ()
     deprecated: bool = False
+    security: tuple[str, ...] | None = None
+    """``None``: public; ``()``: any configured scheme; names: one of those schemes."""
 
     def bindings(self) -> dict[str, Any]:
         found = {"http": self.http, "graphql": self.graphql, "grpc": self.grpc}
@@ -81,6 +83,17 @@ def parse_http(route: str, status: int | None) -> HttpBinding:
     return HttpBinding(match["method"], match["path"], status or 200)
 
 
+def _security(auth: bool | str | tuple[str, ...]) -> tuple[str, ...] | None:
+    if auth is False:
+        return None
+    if auth is True:
+        return ()
+    names = (auth,) if isinstance(auth, str) else tuple(auth)
+    if not names or not all(names):
+        raise ContractError(f"invalid auth {auth!r}; expected True or scheme name(s)")
+    return names
+
+
 def endpoint[F: Callable[..., Any]](
     *,
     http: str | None = None,
@@ -92,11 +105,14 @@ def endpoint[F: Callable[..., Any]](
     description: str | None = None,
     tags: tuple[str, ...] = (),
     deprecated: bool = False,
+    auth: bool | str | tuple[str, ...] = False,
 ) -> Callable[[F], F]:
     """Declare a controller method as an operation exposed on the given transports.
 
     ``grpc`` may be ``True`` (method name derived from the operation) or the explicit
     gRPC method name. ``graphql`` selects the root type the field is added to.
+    ``auth`` requires an authenticated caller: ``True`` accepts any security scheme
+    configured on the transport, a name (or tuple of names) only those schemes.
     """
     if status is not None and http is None:
         raise ContractError("status= only applies to http endpoints")
@@ -111,6 +127,7 @@ def endpoint[F: Callable[..., Any]](
         description=description,
         tags=tags,
         deprecated=deprecated,
+        security=_security(auth),
     )
 
     def decorate(fn: F) -> F:

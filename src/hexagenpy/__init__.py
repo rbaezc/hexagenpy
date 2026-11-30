@@ -4,7 +4,7 @@ One contract, many transports: REST, GraphQL, gRPC and Web on Vertical Slices.
 """
 
 from hexagenpy.__about__ import __version__
-from hexagenpy.contracts import Controller, Meta, Model, endpoint
+from hexagenpy.contracts import Controller, Meta, Model, UploadFile, endpoint
 from hexagenpy.core import App, RequestContext, Settings, load_settings
 from hexagenpy.di import Scope, provide, provide_context, provide_value
 from hexagenpy.errors import (
@@ -37,6 +37,7 @@ __all__ = [
     "Settings",
     "Unauthenticated",
     "Unavailable",
+    "UploadFile",
     "ValidationFailed",
     "__version__",
     "endpoint",

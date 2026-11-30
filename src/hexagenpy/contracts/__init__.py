@@ -11,6 +11,7 @@ from hexagenpy.contracts.endpoint import (
     HttpBinding,
     endpoint,
 )
+from hexagenpy.contracts.files import UploadFile
 from hexagenpy.contracts.model import Meta, Model, decode_json, encode_json, to_builtins, validate
 from hexagenpy.contracts.registry import ContractRegistry
 
@@ -25,6 +26,7 @@ __all__ = [
     "Meta",
     "Model",
     "TypeCompiler",
+    "UploadFile",
     "check_operation",
     "check_registry",
     "decode_json",

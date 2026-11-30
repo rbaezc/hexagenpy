@@ -243,4 +243,6 @@ class Operation:
     description: str | None = None
     tags: tuple[str, ...] = ()
     deprecated: bool = False
+    security: tuple[str, ...] | None = None
+    """Required authentication: ``None`` public, ``()`` any scheme, or scheme names."""
     bindings: Mapping[str, Any] = field(default_factory=dict[str, Any])

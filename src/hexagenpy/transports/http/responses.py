@@ -96,11 +96,12 @@ async def send_problem(
     await send_bytes(send, code, body, content_type=PROBLEM_JSON, headers=headers)
 
 
-async def send_stream(send: Send, status: int, items: AsyncIterator[Any]) -> None:
+async def send_stream(
+    send: Send, status: int, items: AsyncIterator[Any], *, headers: Headers = ()
+) -> None:
     """Stream items as NDJSON (one JSON document per line), chunked."""
-    await send(
-        {"type": "http.response.start", "status": status, "headers": [(b"content-type", NDJSON)]}
-    )
+    raw = [(b"content-type", NDJSON), *headers]
+    await send({"type": "http.response.start", "status": status, "headers": raw})
     async for item in items:
         await send(
             {"type": "http.response.body", "body": _encoder.encode(item) + b"\n", "more_body": True}
